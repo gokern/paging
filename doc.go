@@ -20,14 +20,15 @@
 // A sort value is a field name with an optional leading "-" for descending
 // order ("created_at", "-created_at"). An empty value means "the default
 // order": ascending for [Rules.Default], descending for a [Spec] unless it
-// is built with [AscendingDefault]. A bare "-" names no field and is refused by [SortField.Validate]
-// before any default is applied, so it never silently turns into the default.
+// is built with [AscendingDefault]. A bare "-" names no field and is refused
+// by [SortField.Validate] before any default is applied, so it never silently
+// turns into the default.
 //
 // # SQL
 //
 // [Pager.ToPagerSQL] returns the repository-facing view. Its OrderBy method
 // takes the unique tiebreak columns of the query, so LIMIT/OFFSET pages stay
 // deterministic; its Field method returns the allowlisted field name alone.
-// Page depth is not bounded: an absurd page produces a
-// saturated OFFSET that answers with an empty page.
+// Page depth is not bounded: an absurd page produces a saturated OFFSET that
+// answers with an empty page.
 package paging
