@@ -155,62 +155,6 @@ func TestRules_New(t *testing.T) {
 	})
 }
 
-func TestRules_New_Reject(t *testing.T) {
-	t.Parallel()
-
-	t.Run("a limit above max is refused", func(t *testing.T) {
-		t.Parallel()
-
-		_, err := testRules().New(101, 1, "", false, paging.Reject())
-
-		require.ErrorIs(t, err, paging.ErrInvalidLimit)
-	})
-
-	t.Run("a negative limit is refused", func(t *testing.T) {
-		t.Parallel()
-
-		_, err := testRules().New(-1, 1, "", false, paging.Reject())
-
-		require.ErrorIs(t, err, paging.ErrInvalidLimit)
-	})
-
-	t.Run("a negative page is refused", func(t *testing.T) {
-		t.Parallel()
-
-		_, err := testRules().New(10, -1, "", false, paging.Reject())
-
-		require.ErrorIs(t, err, paging.ErrInvalidPage)
-	})
-
-	t.Run("zero still means absent", func(t *testing.T) {
-		t.Parallel()
-
-		pager, err := testRules().New(0, 0, "", false, paging.Reject())
-
-		require.NoError(t, err)
-		require.Equal(t, uint64(50), pager.Limit())
-		require.Equal(t, uint64(1), pager.Page())
-	})
-
-	t.Run("the bound itself is accepted", func(t *testing.T) {
-		t.Parallel()
-
-		pager, err := testRules().New(100, 7, "", false, paging.Reject())
-
-		require.NoError(t, err)
-		require.Equal(t, uint64(100), pager.Limit())
-		require.Equal(t, uint64(7), pager.Page())
-	})
-
-	t.Run("an unknown order is still refused", func(t *testing.T) {
-		t.Parallel()
-
-		_, err := testRules().New(10, 1, "nope", false, paging.Reject())
-
-		require.ErrorIs(t, err, paging.ErrInvalidOrderBy)
-	})
-}
-
 func TestPager_Offset(t *testing.T) {
 	t.Parallel()
 
@@ -278,6 +222,7 @@ func TestPager_ToPagerSQL(t *testing.T) {
 	require.Equal(t, "amount DESC", sql.OrderBy())
 	require.True(t, sql.Desc())
 	require.False(t, sql.Asc())
+	require.Equal(t, "amount", sql.Field())
 }
 
 func TestPagerSQL_OrderByTiebreak(t *testing.T) {

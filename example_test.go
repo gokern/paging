@@ -24,7 +24,7 @@ func ExampleRules_New() {
 		AllowedOrder: []column{columnCreatedAt, columnAmount},
 	}.MustValid()
 
-	// Limits are clamped by default: 500 becomes the maximum, page 0 page 1.
+	// Limits are clamped: 500 becomes the maximum, page 0 becomes page 1.
 	pager, err := rules.New(500, 0, "amount", true)
 	if err != nil {
 		fmt.Println(err)
@@ -35,22 +35,19 @@ func ExampleRules_New() {
 	sql := pager.ToPagerSQL()
 	fmt.Println(sql.Limit(), sql.Offset(), sql.OrderBy("invoices.id"))
 
-	// Reject is a per-call choice: the same request is now refused.
-	_, err = rules.New(500, 0, "amount", true, paging.Reject())
-	fmt.Println(errors.Is(err, paging.ErrInvalidLimit))
-
 	// Output:
 	// 100 0 amount DESC, invoices.id DESC
-	// true
 }
 
 func ExampleSpec_Build() {
-	spec := paging.NewSpec("invoice", paging.Rules[column]{
+	spec := paging.NewSpec(paging.Rules[column]{
 		MaxLimit:     100,
 		DefaultLimit: 30,
 		DefaultOrder: columnCreatedAt,
 		AllowedOrder: []column{columnCreatedAt, columnAmount},
-	}, errInvalidList)
+	}, func(field, allowed string) error {
+		return fmt.Errorf("%w: sort field %q, allowed: %s", errInvalidList, field, allowed)
+	})
 
 	pager, err := spec.Build(paging.Pagination{Page: 3})
 	if err != nil {

@@ -33,12 +33,16 @@ const (
 var errInvalidList = errors.New("invalid list request")
 
 // Once per collection, at package scope: an unusable spec panics at startup.
-var invoices = paging.NewSpec("invoice", paging.Rules[column]{
+// The builder receives the offending field and the allowed set, so the
+// service can attach both to its own error.
+var invoices = paging.NewSpec(paging.Rules[column]{
     MaxLimit:     100,
     DefaultLimit: 30,
     DefaultOrder: createdAt,
     AllowedOrder: []column{createdAt, amount},
-}, errInvalidList)
+}, func(field, allowed string) error {
+    return fmt.Errorf("%w: sort field %q, allowed: %s", errInvalidList, field, allowed)
+})
 
 pager, err := invoices.Build(paging.Pagination{SortBy: "-amount", Limit: 20, Page: 3})
 if err != nil {
@@ -47,6 +51,7 @@ if err != nil {
 
 sql := pager.ToPagerSQL()
 orderBy := sql.OrderBy("invoices.id") // "amount DESC, invoices.id DESC"
+// sql.Field() is "amount": the bare allowlisted name
 // ... ORDER BY <orderBy> LIMIT sql.Limit() OFFSET sql.Offset()
 
 params := pager.ToPagerParams()
@@ -56,23 +61,28 @@ totalPages := params.TotalPages(total) // for the response body
 ## Usage
 
 **Sort syntax.** A sort value is a field name with an optional leading `-` for
-descending. An empty value means the default order; under `Spec` that is the
-default field, descending. A bare `-` is refused, never read as the default.
+descending. An empty value means the default order: ascending for
+`Rules.Default`, descending for a `Spec` unless it is built with
+`paging.AscendingDefault()`. A bare `-` is refused, never read as the default.
 
-**Clamp or reject.** By default `limit` and `page` are clamped: a missing or
-non-positive limit becomes `DefaultLimit`, a limit above `MaxLimit` becomes
-`MaxLimit`, a non-positive page becomes 1. Pass `paging.Reject()` to
-`Rules.New` or `Spec.Build` to refuse a negative or oversized limit
-(`ErrInvalidLimit`) and a negative page (`ErrInvalidPage`) instead; zero still
-means absent. The choice is made per call. An unknown sort field is always
-refused (`ErrInvalidOrderBy`).
+**Clamping.** `limit` and `page` are clamped: a missing or non-positive limit
+becomes `DefaultLimit`, a limit above `MaxLimit` becomes `MaxLimit`, a
+non-positive page becomes 1. An unknown sort field is refused
+(`ErrInvalidOrderBy`). A contract that rejects an out-of-range limit or page
+does so before calling this package.
 
-**Without a `Spec`.** `Rules.New(limit, page, orderBy, desc, opts...)` does the
-same resolution on already-split input and returns this package's sentinels
-directly. Call `Rules.MustValid` once at startup; it refuses a zero or
-inconsistent page size and an allowed list that is empty or contains `""`.
+**Without a `Spec`.** `Rules.New(limit, page, orderBy, desc)` does the same
+resolution on already-split input and returns `ErrInvalidOrderBy` directly.
+Call `Rules.MustValid` once at startup; it refuses a zero or inconsistent page
+size and an allowed list that is empty or contains `""`.
 
-**Tiebreaks.** `PagerSQL.OrderBy(tiebreak...)` appends each tiebreak column with
+**Refusals.** `NewSpec` takes a `func(field, allowed string) error`. `Build`
+returns what it returns, wrapped with `werr`, so the service decides the error
+type and keeps the field and the allowed set as data. If the builder returns
+nil, `Build` still refuses, with `ErrInvalidOrderBy`.
+
+**Tiebreaks.** `PagerSQL.OrderBy(tiebreak...)` returns the formatted list and
+appends each tiebreak column with
 the primary direction. Pass a unique column so rows with equal sort keys keep a
 total order and `LIMIT`/`OFFSET` pages do not repeat or skip rows. Tiebreak
 columns are written into the result verbatim: they must be program-owned
@@ -84,10 +94,12 @@ absurd page answers with an empty page instead of wrapping around to real rows.
 **Zero value.** A zero `Pager` is invalid. `ToPagerSQL` and `ToPagerParams` panic
 on it rather than produce `LIMIT 0`.
 
+**Field name.** `PagerSQL.Field()` returns the allowlisted field alone, for
+queries that select the order by name rather than by an `ORDER BY` fragment.
+
 **Errors.** Every returned error is wrapped with
 [`werr`](https://github.com/gokern/werr), so `errors.Is` finds the sentinel and
-the call site is recorded. `Spec` refusals wrap only the sentinel you pass to
-`NewSpec`; this package's sentinels stay internal to the resolution.
+the call site is recorded.
 
 ## Development
 

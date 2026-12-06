@@ -2,6 +2,7 @@ package paging_test
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -9,16 +10,36 @@ import (
 	"github.com/gokern/paging"
 )
 
-// errListInvalid stands in for one service's own list sentinel.
 var errListInvalid = errors.New("the list request is not one this collection accepts")
 
-func testSpec() paging.Spec[orderBy] {
-	return paging.NewSpec("vault", paging.Rules[orderBy]{
+// invalidSortError is a service's refusal: it keeps the field and the allowed set
+// as data a transport can read back.
+type invalidSortError struct {
+	Field   string
+	Allowed string
+}
+
+func (e *invalidSortError) Error() string {
+	return fmt.Sprintf("sort field %q is invalid; allowed: %s", e.Field, e.Allowed)
+}
+
+func (*invalidSortError) Is(target error) bool { return target == errListInvalid }
+
+func refuseSort(field, allowed string) error {
+	return &invalidSortError{Field: field, Allowed: allowed}
+}
+
+func testRulesForSpec() paging.Rules[orderBy] {
+	return paging.Rules[orderBy]{
 		MaxLimit:     100,
 		DefaultLimit: 30,
 		DefaultOrder: orderByCreatedAt,
 		AllowedOrder: []orderBy{orderByCreatedAt, orderByAmount},
-	}, errListInvalid)
+	}
+}
+
+func testSpec(opts ...paging.SpecOption) paging.Spec[orderBy] {
+	return paging.NewSpec(testRulesForSpec(), refuseSort, opts...)
 }
 
 func TestSpec_Build(t *testing.T) {
@@ -36,7 +57,28 @@ func TestSpec_Build(t *testing.T) {
 		require.Equal(t, uint64(1), pager.Page())
 	})
 
-	t.Run("limits come from the rules", func(t *testing.T) {
+	t.Run("AscendingDefault makes an empty sort ascending", func(t *testing.T) {
+		t.Parallel()
+
+		pager, err := testSpec(paging.AscendingDefault()).Build(paging.Pagination{})
+
+		require.NoError(t, err)
+		require.Equal(t, orderByCreatedAt, pager.OrderBy())
+		require.False(t, pager.OrderDesc())
+	})
+
+	t.Run("AscendingDefault does not touch an explicit direction", func(t *testing.T) {
+		t.Parallel()
+
+		pager, err := testSpec(
+			paging.AscendingDefault(),
+		).Build(paging.Pagination{SortBy: "-amount"})
+
+		require.NoError(t, err)
+		require.True(t, pager.OrderDesc())
+	})
+
+	t.Run("limits come from the rules and are clamped", func(t *testing.T) {
 		t.Parallel()
 
 		pager, err := testSpec().Build(paging.Pagination{Limit: 1000, Page: 2})
@@ -58,18 +100,27 @@ func TestSpec_Build(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, pager.OrderDesc())
 	})
+}
 
-	t.Run("an unknown sort field is refused with the service sentinel", func(t *testing.T) {
-		t.Parallel()
+func TestSpec_Build_Refusals(t *testing.T) {
+	t.Parallel()
 
-		_, err := testSpec().Build(paging.Pagination{SortBy: "-name"})
+	t.Run(
+		"an unknown sort field reaches the builder with field and allowed set",
+		func(t *testing.T) {
+			t.Parallel()
 
-		require.ErrorIs(t, err, errListInvalid)
-		require.NotErrorIs(t, err, paging.ErrInvalidOrderBy)
-		require.Contains(t, err.Error(), "vault")
-		require.Contains(t, err.Error(), `"name"`)
-		require.Contains(t, err.Error(), "created_at, amount")
-	})
+			_, err := testSpec().Build(paging.Pagination{SortBy: "-name"})
+
+			require.ErrorIs(t, err, errListInvalid)
+			require.NotErrorIs(t, err, paging.ErrInvalidOrderBy)
+
+			var refusal *invalidSortError
+			require.ErrorAs(t, err, &refusal)
+			require.Equal(t, "name", refusal.Field)
+			require.Equal(t, "created_at, amount", refusal.Allowed)
+		},
+	)
 
 	t.Run("a bare direction is refused, not replaced by the default", func(t *testing.T) {
 		t.Parallel()
@@ -79,60 +130,23 @@ func TestSpec_Build(t *testing.T) {
 		require.ErrorIs(t, err, errListInvalid)
 		require.NotErrorIs(t, err, paging.ErrInvalidOrderBy)
 	})
-}
 
-func TestSpec_Build_Reject(t *testing.T) {
-	t.Parallel()
-
-	t.Run("an oversized limit is refused with the service sentinel", func(t *testing.T) {
+	t.Run("a builder that returns nil cannot turn a refusal into success", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := testSpec().Build(paging.Pagination{Limit: 101}, paging.Reject())
+		spec := paging.NewSpec(testRulesForSpec(), func(string, string) error { return nil })
 
-		require.ErrorIs(t, err, errListInvalid)
-		require.NotErrorIs(t, err, paging.ErrInvalidLimit)
-		require.Contains(t, err.Error(), "101")
-	})
+		_, err := spec.Build(paging.Pagination{SortBy: "name"})
 
-	t.Run("a negative page is refused with the service sentinel", func(t *testing.T) {
-		t.Parallel()
-
-		_, err := testSpec().Build(paging.Pagination{Page: -2}, paging.Reject())
-
-		require.ErrorIs(t, err, errListInvalid)
-		require.NotErrorIs(t, err, paging.ErrInvalidPage)
-	})
-
-	t.Run("a valid request passes", func(t *testing.T) {
-		t.Parallel()
-
-		pager, err := testSpec().Build(paging.Pagination{SortBy: sortAmountDesc, Limit: 100, Page: 4}, paging.Reject())
-
-		require.NoError(t, err)
-		require.Equal(t, uint64(300), pager.Offset())
+		require.ErrorIs(t, err, paging.ErrInvalidOrderBy)
 	})
 }
 
-// A refusal wrapping nothing is one no transport can classify, and a spec
-// naming no collection yields refusals nobody can attribute: both are startup
-// panics.
 func TestNewSpec_PanicsOnAnUnusableSpec(t *testing.T) {
 	t.Parallel()
 
-	rules := paging.Rules[orderBy]{
-		MaxLimit:     100,
-		DefaultLimit: 30,
-		DefaultOrder: orderByCreatedAt,
-		AllowedOrder: []orderBy{orderByCreatedAt},
-	}
-
-	require.Panics(t, func() { paging.NewSpec("", rules, errListInvalid) })
-	require.Panics(t, func() { paging.NewSpec("vault", rules, nil) })
+	require.Panics(t, func() { paging.NewSpec(testRulesForSpec(), nil) })
 	require.Panics(t, func() {
-		paging.NewSpec(
-			"vault",
-			paging.Rules[orderBy]{DefaultOrder: orderByCreatedAt},
-			errListInvalid,
-		)
+		paging.NewSpec(paging.Rules[orderBy]{DefaultOrder: orderByCreatedAt}, refuseSort)
 	})
 }

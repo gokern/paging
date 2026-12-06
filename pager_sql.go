@@ -13,6 +13,10 @@ type PagerSQL interface {
 	// saturating at MaxInt64.
 	Offset() uint64
 
+	// Field returns the allowlisted order field as a bare name, without
+	// direction or tiebreaks, for queries that select the order by name.
+	Field() string
+
 	// OrderBy returns a formatted ORDER BY list (e.g. "name ASC",
 	// "created_at DESC"). Each tiebreak column is appended with the same
 	// direction ("created_at DESC, invoices.id DESC"); pass a unique column
@@ -56,6 +60,10 @@ func (p *pagerSQL) Limit() uint64 {
 
 func (p *pagerSQL) Offset() uint64 {
 	return p.offset
+}
+
+func (p *pagerSQL) Field() string {
+	return p.orderBy
 }
 
 func (p *pagerSQL) OrderBy(tiebreak ...string) string {

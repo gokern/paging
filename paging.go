@@ -11,31 +11,8 @@ import (
 	"github.com/gokern/werr/v2"
 )
 
-var (
-	// ErrInvalidOrderBy is returned when an order field is not allowed.
-	ErrInvalidOrderBy = errors.New("paging: invalid order field")
-	// ErrInvalidLimit is returned under [Reject] when a limit is negative or
-	// above the maximum.
-	ErrInvalidLimit = errors.New("paging: invalid limit")
-	// ErrInvalidPage is returned under [Reject] when a page is negative.
-	ErrInvalidPage = errors.New("paging: invalid page")
-)
-
-// Option adjusts how one [Rules.New] or [Spec.Build] call treats a limit or
-// page that is out of range.
-type Option func(*options)
-
-type options struct {
-	reject bool
-}
-
-// Reject makes the call refuse an out-of-range limit or page instead of
-// clamping it. A negative limit or a limit above the maximum yields
-// [ErrInvalidLimit]; a negative page yields [ErrInvalidPage]. Zero still means
-// "absent" and resolves to the default limit and to page 1.
-func Reject() Option {
-	return func(o *options) { o.reject = true }
-}
+// ErrInvalidOrderBy is returned when an order field is not allowed.
+var ErrInvalidOrderBy = errors.New("paging: invalid order field")
 
 // Rules defines the configuration for creating a paginated and sortable Pager.
 // It specifies defaults, limits, and allowed order fields. Every field is
@@ -89,32 +66,12 @@ func (r Rules[T]) MustValid() Rules[T] {
 
 // New resolves a raw request into a Pager. An empty orderBy selects
 // DefaultOrder; a field outside AllowedOrder yields [ErrInvalidOrderBy]. A
-// limit or page that is out of range is clamped, or refused when [Reject] is
-// passed. The rules must have passed [Rules.MustValid].
-func (r Rules[T]) New(
-	limit, page int,
-	orderBy string,
-	desc bool,
-	opts ...Option,
-) (Pager[T], error) {
-	var cfg options
-	for _, opt := range opts {
-		opt(&cfg)
-	}
-
+// limit or page that is out of range is clamped. The rules must have passed
+// [Rules.MustValid].
+func (r Rules[T]) New(limit, page int, orderBy string, desc bool) (Pager[T], error) {
 	resolvedOrder, err := r.resolveOrder(orderBy)
 	if err != nil {
 		return Pager[T]{}, werr.Wrap(err)
-	}
-
-	if cfg.reject {
-		if limit < 0 || (limit > 0 && uint64(limit) > r.MaxLimit) {
-			return Pager[T]{}, werr.Wrap(ErrInvalidLimit)
-		}
-
-		if page < 0 {
-			return Pager[T]{}, werr.Wrap(ErrInvalidPage)
-		}
 	}
 
 	return Pager[T]{
@@ -126,7 +83,8 @@ func (r Rules[T]) New(
 }
 
 // Default returns the Pager of a request that names nothing: the default
-// limit, the first page and the default order, ascending.
+// limit, the first page and the default order, ascending. [Spec] resolves an
+// empty sort to descending unless built with [AscendingDefault].
 func (r Rules[T]) Default() Pager[T] {
 	return Pager[T]{
 		limit:     r.DefaultLimit,
